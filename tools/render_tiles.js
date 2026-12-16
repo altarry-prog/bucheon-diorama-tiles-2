@@ -1,4 +1,5 @@
 // 부천 전체 그림 지도 조각 찍기(휴대폰용). PC 3D 화면을 정사영(위에서 비스듬히, 원근 없음)으로 덩어리째 찍는다.
+// 2026-12-16: 사이트에서 항공사진(주요 시설 지붕 사진)을 뺀 판으로 다시 그림
 // node src/render_tiles.js <url> <out dir> <방향 도(0·90·180·270)> [덩어리 범위 "시작-끝"]
 // 한 덩어리 = 2048px = 조각 4×4(조각 하나 512px = 200m). 결과: <out>/b_<i>_<j>.jpg, <out>/meta.json
 const {chromium}=require(process.env.PW||'playwright');const fs=require('fs');const LT=process.env.LOCAL_THREE;
