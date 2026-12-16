@@ -1,0 +1,42 @@
+# tiles 작업이 찍어 둔 덩어리(artifact)를 받아 다시 자르고 올린다(올리기 충돌로 실패했을 때).
+name: slice
+on:
+  push:
+    paths: ['.github/workflows/slice.yml']
+permissions:
+  contents: write
+  actions: read
+env:
+  RUN_ID: '49871770581'
+jobs:
+  slice:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        az: [180, 270]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blocks-${{ matrix.az }}-*
+          path: /tmp/blocks
+          merge-multiple: true
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: 자르고 올리기
+        run: |
+          pip install pillow
+          python3 tools/slice_tiles.py /tmp/blocks /tmp/out
+          cp /tmp/blocks/site-version.txt /tmp/out/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5 6; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            rm -rf ${{ matrix.az }} && cp -r /tmp/out ${{ matrix.az }}
+            git add -A ${{ matrix.az }}
+            git diff --cached --quiet && exit 0
+            git commit -qm "조각 지도 ${{ matrix.az }}도 다시 그림"
+            git push -q origin HEAD:main && exit 0
+            sleep $((i*10))
+          done; exit 1
