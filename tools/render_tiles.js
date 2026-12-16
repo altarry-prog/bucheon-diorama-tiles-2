@@ -28,11 +28,11 @@ const meta=await p.evaluate(([az,POLAR,TILE_M,BLK])=>{const b=document.getElemen
 fs.writeFileSync(out+'/meta.json',JSON.stringify(meta));console.log('blocks',meta.nx,'x',meta.ny);
 const all=[];for(let j=0;j<meta.ny;j++)for(let i=0;i<meta.nx;i++)all.push([i,j]);
 let [s0,s1]=(range||'0-99999').split('-').map(Number);const todo=all.slice(s0,s1);
-for(const [i,j] of todo){const f=`${out}/b_${i}_${j}.jpg`;if(fs.existsSync(f))continue;const t0=Date.now();
+for(const pass of [0,1])for(const [i,j] of todo){const f=`${out}/b_${i}_${j}.jpg`;if(fs.existsSync(f))continue;const t0=Date.now();
  await p.evaluate(h=>{if(__dio.setHour)__dio.setHour(h)},+(process.env.HOUR||11));await p.waitForTimeout(1500);const vis=await p.evaluate(([m,i,j])=>{const W=m.tileM*m.blk,cx=m.minX+(i+.5)*W,cy=m.maxY-(j+.5)*W,cp=Math.cos(m.polar*Math.PI/180);
   const T=[cx*m.R[0]+cy/cp*m.fg[0],0,cx*m.R[2]+cy/cp*m.fg[2]];
   // 덩어리 안에 시 땅이 있는지(없으면 건너뜀): 네 모서리 중 하나라도 경계 상자 안
   window.__tileCam=[-W/2,W/2,W/2,-W/2,10,30000];const C=__dio.C,O=__dio.O;O.target.set(...T);C.up.set(0,1,0);C.position.set(T[0]-m.F[0]*12000,T[1]-m.F[1]*12000,T[2]-m.F[2]*12000);C.lookAt(O.target);C.updateMatrixWorld();return true},[meta,i,j]);
  await p.waitForTimeout(2500);
- await p.screenshot({path:f,type:'jpeg',quality:92,timeout:300000,animations:'allow',caret:'initial'});console.log('block',i,j,(Date.now()-t0)/1000+'s')}
+ try{await p.screenshot({path:f,type:'jpeg',quality:92,timeout:600000,animations:'allow',caret:'initial'});console.log('block',i,j,(Date.now()-t0)/1000+'s')}catch(e){console.log('skip',i,j,pass,e.message.slice(0,80))}}
 await b.close()})();

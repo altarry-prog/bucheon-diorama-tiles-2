@@ -48,7 +48,6 @@ jobs:
           retention-days: 2
   slice:
     needs: render
-    if: always()
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
