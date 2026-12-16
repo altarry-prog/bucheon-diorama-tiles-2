@@ -1,0 +1,63 @@
+# 휴대폰용 도서관 돌려 보기 장면(낮 12장·밤 2장)을 도서관마다 따로 찍어 stills/<id>/ 에 올린다.
+# 공개 사이트(bucheon-diorama-site)의 3D 화면을 그대로 찍는다. 도서관 하나가 작업 하나라 시간 제한에 걸리지 않는다.
+name: stills
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/render_still.js', '.github/workflows/stills.yml']
+concurrency:
+  group: stills
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        lib: ["수주도서관", "별빛마루도서관", "꿈빛도서관", "꿈여울도서관", "도당도서관", "동화도서관", "북부도서관", "송내도서관", "심곡도서관", "역곡도서관", "역곡밝은도서관", "오정도서관", "원미도서관", "책마루도서관", "한울빛도서관", "상동도서관"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: altarry-prog/bucheon-diorama-site
+          path: site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 도구 설치
+        run: |
+          pip install pillow
+          npm i --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: 장면 찍기
+        env:
+          LIB: ${{ matrix.lib }}
+        run: |
+          (cd site && python3 -m http.server 8799 >/dev/null 2>&1 &)
+          sleep 2
+          ID=$(python3 -c "import json,os;d=json.load(open('site/m/data.json'));print(next(l['id'] for l in d['libs'] if l['name'].endswith(os.environ['LIB'])))")
+          echo "ID=$ID" >> $GITHUB_ENV
+          mkdir -p raw
+          node tools/render_still.js http://127.0.0.1:8799/index.html raw/day "$LIB" 12 11 430
+          node tools/render_still.js http://127.0.0.1:8799/index.html raw/night "$LIB" 2 19 430
+          rm -rf stills/$ID && mkdir -p stills/$ID
+          python3 -c "
+          import glob,os
+          from PIL import Image
+          for f in sorted(glob.glob('raw/*.jpg')):
+              im=Image.open(f).convert('RGB');im.thumbnail((900,1125));im.save('stills/$ID/'+os.path.basename(f),quality=82)
+          "
+          ls stills/$ID
+      - name: 저장소에 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add stills/$ID
+          git diff --cached --quiet && exit 0
+          git commit -qm "장면: ${{ matrix.lib }}"
+          for i in 1 2 3 4 5 6; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep $((i*10)); done; exit 1
