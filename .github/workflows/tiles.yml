@@ -1,0 +1,52 @@
+# 부천 전체 그림 지도 조각을 그린다. 공개 사이트(bucheon-diorama-site)의 3D 화면을 그대로 정사영으로 찍어
+# 방향별 폴더(<방향>/<z>/<x>_<y>.jpg, meta.json)에 올린다. 공개 저장소라 Actions 시간 제한 없음.
+name: tiles
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/**', '.github/workflows/tiles.yml']
+concurrency:
+  group: tiles
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        az: [180, 270]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: altarry-prog/bucheon-diorama-site
+          path: site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 도구 설치
+        run: |
+          pip install pillow
+          npm i --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: 조각 그리기
+        run: |
+          (cd site && python3 -m http.server 8799 >/dev/null 2>&1 &)
+          sleep 2
+          node tools/render_tiles.js http://127.0.0.1:8799/index.html blocks ${{ matrix.az }}
+          rm -rf ${{ matrix.az }}
+          python3 tools/slice_tiles.py blocks ${{ matrix.az }}
+          echo "$(cd site && git rev-parse --short HEAD)" > ${{ matrix.az }}/site-version.txt
+      - name: 저장소에 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add ${{ matrix.az }}
+          git diff --cached --quiet && exit 0
+          git commit -qm "조각 지도 ${{ matrix.az }}도 다시 그림"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0; sleep $((i*10)); done; exit 1
