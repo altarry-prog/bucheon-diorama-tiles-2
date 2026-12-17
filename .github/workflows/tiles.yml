@@ -3,6 +3,9 @@
 name: tiles
 on:
   workflow_dispatch:
+  # 매주 일요일 새벽 2시 41분(서울) 공개 사이트 최신 화면으로 다시 그린다(Claude 사용량 없음)
+  schedule:
+    - cron: '41 17 * * 6'
   push:
     paths: ['tools/render_tiles.js', 'tools/slice_tiles.py', '.github/workflows/tiles.yml']
 concurrency:

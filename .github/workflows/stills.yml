@@ -3,6 +3,9 @@
 name: stills
 on:
   workflow_dispatch:
+  # 매일 새벽 3시 17분(서울) 공개 사이트 최신 화면으로 다시 찍는다. 휴대폰 화면(m/)은 이 사진을 바로 읽는다.
+  schedule:
+    - cron: '17 18 * * *'
   push:
     paths: ['tools/render_still.js', '.github/workflows/stills.yml']
 concurrency:
