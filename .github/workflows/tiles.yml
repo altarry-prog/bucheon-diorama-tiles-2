@@ -1,26 +1,73 @@
 # 부천 전체 그림 지도 조각을 그린다. 공개 사이트(bucheon-diorama-site)의 3D 화면을 정사영으로 찍어
-# 방향별 폴더(<방향>/<z>/<x>_<y>.jpg, meta.json)에 올린다. 방향마다 덩어리를 네 몫으로 나눠 함께 찍고, 마지막에 자른다.
+# 방향별 폴더(<방향>/<z>/<x>_<y>.jpg, meta.json)에 올린다. 방향마다 덩어리를 여덟 몫으로 나눠 찍고, 마지막에 자른다.
+#
+# 2026-12-19 바뀜(사용자 결정):
+# - 매시간 사이트 판이 바뀌었는지 보고, 바뀌었을 때만 다시 그린다(주말 포함, Claude 사용량 없음).
+# - 그림은 gh-pages 가지에 방향마다 최신 한 판만 두고 덮어쓴다(저장소 크기가 늘지 않게). main 은 도구·설정만.
+#   (GitHub Pages 의 원본 가지를 main → gh-pages 로 사용자가 한 번 바꿔야 함. 바꾸기 전까지는 main 의 옛 그림이 그대로 나감)
+# - 옛 그림은 Release 에 하루 한 판(그날 마지막 판)씩 방향별 zip 으로 남기고, 기록.csv 에 모든 판(그린 시각·사이트 판)을 적는다.
+#   처음 한 번은 지난 기록 전체에서 날짜별 마지막 판을 꺼내 Release 로 옮긴 뒤에 덮어쓴다.
+# - 같은 계정의 다른 수집 작업이 밀리지 않게 그리기는 한 번에 4개까지만.
 name: tiles
 on:
   workflow_dispatch:
-  # 매주 일요일 새벽 2시 41분(서울) 공개 사이트 최신 화면으로 다시 그린다(Claude 사용량 없음)
+    inputs:
+      force:
+        description: '사이트 판이 그대로여도 다시 그리기 (y)'
+        default: ''
   schedule:
-    - cron: '41 17 * * 6'
+    - cron: '23 * * * *'   # 매시 23분 확인. 판이 같으면 1분 안에 끝남
   push:
+    branches: [main]
     paths: ['tools/render_tiles.js', 'tools/slice_tiles.py', '.github/workflows/tiles.yml']
 concurrency:
   group: tiles
   cancel-in-progress: false
 permissions:
   contents: write
+  pages: read
+env:
+  AZS: '180 270'
+  SITE_REPO: altarry-prog/bucheon-diorama-site
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.c.outputs.go }}
+      site: ${{ steps.c.outputs.site }}
+      azs: ${{ steps.c.outputs.azs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: README.md
+          sparse-checkout-cone-mode: false
+      - id: c
+        run: |
+          # 지금 판: gh-pages 가 있으면 거기, 없으면 main
+          B=main; git ls-remote --exit-code origin refs/heads/gh-pages >/dev/null && B=gh-pages
+          git fetch -q --depth 1 origin "$B"
+          for a in $AZS; do mkdir -p "$a"; git show "FETCH_HEAD:$a/site-version.txt" > "$a/site-version.txt" 2>/dev/null || rm -f "$a/site-version.txt"; done
+          SITE=$(git ls-remote "https://github.com/$SITE_REPO" HEAD | cut -f1)
+          go=0
+          for a in $AZS; do
+            v=$(cat "$a/site-version.txt" 2>/dev/null || true)
+            if [ -z "$v" ] || [ "${SITE#"$v"}" = "$SITE" ]; then go=1; echo "$a: $v → ${SITE::7} 다시 그림"; else echo "$a: ${v} 그대로"; fi
+          done
+          [ "${{ github.event_name }}" = push ] && go=1
+          [ "${{ github.event.inputs.force }}" = y ] && go=1
+          echo "go=$go" >> $GITHUB_OUTPUT
+          echo "site=$SITE" >> $GITHUB_OUTPUT
+          echo "azs=$(python3 -c "import json,os;print(json.dumps([int(x) for x in os.environ['AZS'].split()]))")" >> $GITHUB_OUTPUT
   render:
+    needs: check
+    if: needs.check.outputs.go == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        az: [180, 270]
+        az: ${{ fromJSON(needs.check.outputs.azs) }}
         part: ['0-28', '28-56', '56-84', '84-112', '112-140', '140-168', '168-196', '196-999']
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +75,8 @@ jobs:
           sparse-checkout: tools
       - uses: actions/checkout@v4
         with:
-          repository: altarry-prog/bucheon-diorama-site
+          repository: ${{ env.SITE_REPO }}
+          ref: ${{ needs.check.outputs.site }}
           path: site
       - uses: actions/setup-node@v4
         with:
@@ -49,31 +97,99 @@ jobs:
           name: blocks-${{ matrix.az }}-${{ strategy.job-index }}
           path: blocks
           retention-days: 2
-  slice:
-    needs: render
+  publish:
+    needs: [check, render]
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        az: [180, 270]
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 처음 한 번 지난 기록을 꺼낼 때만 필요. 덮어쓴 뒤로는 기록이 한 판뿐이라 가벼움
       - uses: actions/download-artifact@v4
         with:
-          pattern: blocks-${{ matrix.az }}-*
-          path: blocks
-          merge-multiple: true
-      - name: 자르고 올리기
+          pattern: blocks-*
+          path: dl
+      - name: 준비
         run: |
           pip install pillow
-          ls blocks | wc -l
-          rm -rf ${{ matrix.az }}
-          python3 tools/slice_tiles.py blocks ${{ matrix.az }}
-          cp blocks/site-version.txt ${{ matrix.az }}/
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add -A ${{ matrix.az }}
-          git diff --cached --quiet && exit 0
-          git commit -qm "조각 지도 ${{ matrix.az }}도 다시 그림"
-          for i in 1 2 3 4 5 6; do git pull -q --rebase -X theirs origin main && git push -q origin HEAD:main && exit 0; git rebase --abort 2>/dev/null; sleep $((i*10)); done; exit 1
+          # Release 태그가 옛 기록을 붙잡지 않게, 태그는 그림이 없는 작은 가지(archive-tags)에 단다
+          if ! git ls-remote --exit-code origin refs/heads/archive-tags >/dev/null; then
+            mkdir -p /tmp/at && cd /tmp/at && git init -q -b archive-tags
+            printf '보관 묶음(Release) 태그를 다는 가지입니다. 그림은 Release 첨부 파일과 main 에 있습니다.\n' > README.md
+            git add README.md && git commit -qm "보관 태그용 가지" && \
+            git push -q "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" HEAD:refs/heads/archive-tags
+          fi
+      - name: 지금 판이 있는 곳(gh-pages 가 있으면 그것, 처음엔 main)
+        run: |
+          if git ls-remote --exit-code origin refs/heads/gh-pages >/dev/null; then
+            git fetch -q --depth 1 origin gh-pages && git worktree add -q cur FETCH_HEAD
+            echo "BASE=$PWD/cur" >> $GITHUB_ENV
+          else
+            echo "BASE=$PWD" >> $GITHUB_ENV
+          fi
+          echo "KEEP_OUT=$PWD/out" >> $GITHUB_ENV
+      - name: 처음 한 번 — main 의 지난 기록을 날짜별 마지막 판으로 꺼내기
+        id: old
+        run: |
+          if gh release view history-archived >/dev/null 2>&1; then echo "done=1" >> $GITHUB_OUTPUT; exit 0; fi
+          python3 tools/keep.py old $AZS
+          [ "$BASE" = "$PWD" ] || cp 기록.csv "$BASE/"
+          echo "done=0" >> $GITHUB_OUTPUT
+      - name: 덮어쓰기 직전 판 — 오늘 이전 날짜면 하루 한 판으로 보관
+        if: steps.old.outputs.done == '1'
+        run: cd "$BASE" && python3 "$GITHUB_WORKSPACE/tools/keep.py" day $AZS
+      - name: 보관 묶음을 Release 에 올리기
+        run: |
+          shopt -s nullglob
+          for z in out/*.zip; do
+            tag=$(basename "$z" .zip)
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "$z" --clobber
+            else
+              gh release create "$tag" "$z" --target archive-tags --title "$tag" \
+                --notes "그날의 마지막 판. 사이트 판 번호와 모든 판의 목록은 main 의 기록.csv. 어떤 판이든 bucheon-diorama-site 의 그 판을 다시 찍으면 되살릴 수 있음."
+            fi
+            # 올라갔는지 크기로 확인. 안 맞으면 덮어쓰지 않고 멈춤
+            want=$(stat -c %s "$z"); got=$(gh release view "$tag" --json assets --jq ".assets[]|select(.name==\"$(basename "$z")\")|.size")
+            [ "$want" = "$got" ] || { echo "::error::$tag 올리기 크기 다름($want≠$got) — 덮어쓰기 하지 않음"; exit 1; }
+          done
+          if [ "${{ steps.old.outputs.done }}" = 0 ]; then
+            gh release create history-archived --target archive-tags --title "지난 기록 옮김 표시" \
+              --notes "$(date -u +%FT%TZ) main 의 지난 기록을 날짜별 마지막 판으로 Release 에 옮김. 이 뒤로 main 은 최신 한 판만 둠."
+          fi
+      - name: 자르기
+        run: |
+          for a in $AZS; do
+            mkdir -p "blocks-$a"
+            for d in dl/blocks-$a-*; do cp -r "$d"/. "blocks-$a"/; done
+            ls "blocks-$a" | wc -l
+            rm -rf "new-$a"
+            python3 tools/slice_tiles.py "blocks-$a" "new-$a"
+            cp "blocks-$a/site-version.txt" "new-$a/"
+          done
+      - name: 최신 한 판으로 덮어쓰기(gh-pages, 그림만 — 도구·설정은 main 에)
+        run: |
+          rm -rf pub && mkdir pub
+          touch pub/.nojekyll
+          printf '# 부천 도서관 디오라마 그림 지도 조각\n\n휴대폰 지도가 읽는 최신 한 판입니다. 옛 판은 Release(하루 한 판)와 기록.csv(모든 판의 사이트 판 번호)에 있습니다. 만드는 도구는 main 가지.\n' > pub/README.md
+          cp "$BASE/기록.csv" pub/ 2>/dev/null || true
+          for a in $AZS; do cp -r "new-$a" "pub/$a"; done
+          (cd pub && python3 "$GITHUB_WORKSPACE/tools/keep.py" add $AZS)
+          cd pub
+          git init -q -b gh-pages
+          git add -A
+          git commit -qm "조각 지도 최신 판: $AZS (사이트 ${{ needs.check.outputs.site }}) — 옛 판은 Release·기록.csv"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" HEAD:refs/heads/gh-pages
+      - name: Pages 원본이 아직 main 이면 main 에도 예전처럼 올림(바꾸기 전까지 휴대폰 지도가 끊기지 않게)
+        run: |
+          src=$(gh api "repos/${{ github.repository }}/pages" --jq .source.branch 2>/dev/null || echo main)
+          echo "Pages 원본 가지: $src"
+          [ "$src" = gh-pages ] && exit 0
+          echo "::warning::Pages 원본이 아직 $src 입니다. 저장소 Settings → Pages 에서 gh-pages 로 바꾸면 main 이 더 커지지 않습니다."
+          for a in $AZS; do rm -rf "$a"; cp -r "new-$a" "$a"; git add -A "$a"; done
+          git commit -qm "조각 지도 다시 그림: $AZS (사이트 ${{ needs.check.outputs.site }})" || exit 0
+          for i in 1 2 3 4; do git pull -q --rebase -X theirs origin main && git push -q && break; sleep 10; done
