@@ -114,8 +114,8 @@ jobs:
       - name: 준비
         run: |
           pip install pillow
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898283+github-actions[bot]@users.noreply.github.com"
           # Release 태그가 옛 기록을 붙잡지 않게, 태그는 그림이 없는 작은 가지(archive-tags)에 단다
           if ! git ls-remote --exit-code origin refs/heads/archive-tags >/dev/null; then
             mkdir -p /tmp/at && cd /tmp/at && git init -q -b archive-tags
